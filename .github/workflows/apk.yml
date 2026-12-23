@@ -12,6 +12,7 @@ jobs:
       KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
       KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
       VT_KEY: ${{ secrets.VT_API_KEY }}
+      SB_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,10 +50,10 @@ jobs:
           cp native/*.java android/app/src/main/java/app/obrol/chat/
           cp -r native/res/. android/app/src/main/res/
           M=android/app/src/main/AndroidManifest.xml
-          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE FOREGROUND_SERVICE_CAMERA; do
+          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE FOREGROUND_SERVICE_CAMERA WAKE_LOCK; do
             sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" $M
           done
-          sed -i 's#</application>#    <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone|camera" />\n    </application>#' $M
+          sed -i 's#</application>#    <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone|camera" />\n        <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />\n    </application>#' $M
           sed -i 's#android:allowBackup="true"#android:allowBackup="false"#' $M
           sed -i "s/versionCode 1\b/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
 
@@ -78,6 +79,18 @@ jobs:
             curl -sf -H "x-apikey: $VT_KEY" -F file=@out/obrol.apk https://www.virustotal.com/api/v3/files >/dev/null
             echo "Hasil VirusTotal: https://www.virustotal.com/gui/file/$(cut -d' ' -f1 out/sha256.txt)" >> $GITHUB_STEP_SUMMARY
           fi
+
+      - name: Terbitkan update
+        run: |
+          [ -n "$SB_KEY" ] || { echo "Secret SUPABASE_SERVICE_KEY kosong, update tidak diterbitkan"; exit 0; }
+          URL=$(grep -oE "https://[a-z0-9]+\.supabase\.co" www/config.js | head -1)
+          put() {
+            curl -sSf -X POST "$URL/storage/v1/object/update/$1" -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY" \
+              -H "x-upsert: true" -H "Content-Type: $2" -H "cache-control: no-cache" --data-binary @"$3" >/dev/null
+          }
+          echo "{\"versionCode\":$GITHUB_RUN_NUMBER}" > version.json
+          put obrol.apk application/vnd.android.package-archive out/obrol.apk
+          put version.json application/json version.json
 
       - uses: actions/upload-artifact@v4
         with: { name: obrol-apk, path: out }
