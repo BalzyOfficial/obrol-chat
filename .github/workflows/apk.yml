@@ -1,0 +1,79 @@
+name: Build APK
+on:
+  push:
+    paths: ['*.zip', 'google-services.json', '.github/workflows/apk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+      KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+      VT_KEY: ${{ secrets.VT_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+
+      - name: Ekstrak zip
+        run: |
+          [ "$(ls *.zip | wc -l)" = 1 ] || { echo "Harus ada tepat 1 file .zip di repo"; exit 1; }
+          mkdir www && unzip -q *.zip -d www
+          test -f www/index.html || { echo "index.html harus ada di bagian teratas zip"; exit 1; }
+          rm -f www/*.sql www/*.md www/email-*.html
+
+      - name: Pindai malware (ClamAV)
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clamav >/dev/null
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --quiet
+          clamscan -r --infected www
+
+      - name: Siapkan proyek Android
+        run: |
+          npm init -y >/dev/null
+          npm install @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @supabase/supabase-js@2.45.4 peerjs@1.5.4 @capacitor/app@8 @capacitor/push-notifications@8 @capacitor/filesystem@8 @capacitor/share@8
+          mkdir www/vendor
+          cp node_modules/@supabase/supabase-js/dist/umd/supabase.js node_modules/peerjs/dist/peerjs.min.js www/vendor/
+          sed -i -E 's#https://[^"]*supabase\.js#vendor/supabase.js#; s#https://[^"]*peerjs\.min\.js#vendor/peerjs.min.js#' www/index.html
+          echo '{"appId":"app.obrol.chat","appName":"Obrol","webDir":"www"}' > capacitor.config.json
+          npx cap add android
+          [ -f google-services.json ] || { echo "Upload google-services.json dari Firebase ke repo"; exit 1; }
+          grep -q '"app.obrol.chat"' google-services.json || { echo "Package di Firebase harus app.obrol.chat"; exit 1; }
+          cp google-services.json android/app/
+          M=android/app/src/main/AndroidManifest.xml
+          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION POST_NOTIFICATIONS; do
+            sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" $M
+          done
+          sed -i 's#android:allowBackup="true"#android:allowBackup="false"#' $M
+          sed -i "s/versionCode 1\b/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
+
+      - name: Build
+        run: cd android && ./gradlew --no-daemon assembleRelease
+
+      - name: Tanda tangani
+        run: |
+          [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] || { echo "Isi secret KEYSTORE_BASE64 dan KEYSTORE_PASSWORD (jalankan workflow Buat Keystore)"; exit 1; }
+          echo "$KS_B64" | base64 -d > ks.jks
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          mkdir out
+          $BT/zipalign -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          $BT/apksigner sign --ks ks.jks --ks-pass env:KS_PASS --out out/obrol.apk aligned.apk
+          $BT/apksigner verify out/obrol.apk
+          rm ks.jks
+          sha256sum out/obrol.apk | tee out/sha256.txt
+
+      - name: Pindai APK
+        run: |
+          clamscan --infected out/obrol.apk
+          if [ -n "$VT_KEY" ]; then
+            curl -sf -H "x-apikey: $VT_KEY" -F file=@out/obrol.apk https://www.virustotal.com/api/v3/files >/dev/null
+            echo "Hasil VirusTotal: https://www.virustotal.com/gui/file/$(cut -d' ' -f1 out/sha256.txt)" >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with: { name: obrol-apk, path: out }
