@@ -12,7 +12,6 @@ jobs:
       KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
       KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
       VT_KEY: ${{ secrets.VT_API_KEY }}
-      SB_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,9 +24,9 @@ jobs:
           [ "$(ls *.zip | wc -l)" = 1 ] || { echo "Harus ada tepat 1 file .zip di repo"; exit 1; }
           mkdir www && unzip -q *.zip -d www
           test -f www/index.html || { echo "index.html harus ada di bagian teratas zip"; exit 1; }
-          mv www/native native
-          rm -rf www/db www/supabase
           rm -f www/*.sql www/*.md www/email-*.html
+          # kode Android bukan bagian aplikasi web
+          if [ -d www/native ]; then mv www/native native; fi
 
       - name: Pindai malware (ClamAV)
         run: |
@@ -42,28 +41,58 @@ jobs:
           npm install @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @supabase/supabase-js@2.45.4 peerjs@1.5.4 @capacitor/app@8 @capacitor/push-notifications@8 @capacitor/filesystem@8 @capacitor/share@8
           mkdir www/vendor
           cp node_modules/@supabase/supabase-js/dist/umd/supabase.js node_modules/peerjs/dist/peerjs.min.js www/vendor/
-          sed -i -E 's#https://[^"]*supabase\.js#vendor/supabase.js#; s#https://[^"]*peerjs\.min\.js#vendor/peerjs.min.js#' www/index.html www/join.html
+          sed -i -E 's#https://[^"]*supabase\.js#vendor/supabase.js#; s#https://[^"]*peerjs\.min\.js#vendor/peerjs.min.js#' www/index.html
           echo '{"appId":"app.obrol.chat","appName":"Obrol","webDir":"www"}' > capacitor.config.json
           npx cap add android
           [ -f google-services.json ] || { echo "Upload google-services.json dari Firebase ke repo"; exit 1; }
           grep -q '"app.obrol.chat"' google-services.json || { echo "Package di Firebase harus app.obrol.chat"; exit 1; }
           cp google-services.json android/app/
-          echo "dependencies { implementation 'com.google.firebase:firebase-messaging:25.0.1' }" >> android/app/build.gradle
-          cp native/*.java android/app/src/main/java/app/obrol/chat/
-          cp -r native/res/. android/app/src/main/res/
-          S=android/app/src/main/res/values/styles.xml
-          grep -q 'name="AppTheme.NoActionBarLaunch"' $S || { echo "Tema splash tidak ditemukan"; exit 1; }
-          sed -i '/name="AppTheme.NoActionBarLaunch"/a\        <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>' $S
           M=android/app/src/main/AndroidManifest.xml
-          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION POST_NOTIFICATIONS FOREGROUND_SERVICE FOREGROUND_SERVICE_MICROPHONE FOREGROUND_SERVICE_CAMERA WAKE_LOCK; do
+          for p in CAMERA RECORD_AUDIO MODIFY_AUDIO_SETTINGS ACCESS_COARSE_LOCATION ACCESS_FINE_LOCATION POST_NOTIFICATIONS; do
             sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" $M
           done
-          sed -i 's#</application>#    <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone|camera" />\n        <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />\n    </application>#' $M
-          sed -i 's#<manifest #<manifest xmlns:tools="http://schemas.android.com/tools" #' $M
-          sed -i 's#</application>#    <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />\n        <service android:name=".ObrolMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>\n        <receiver android:name=".NotificationActionReceiver" android:exported="false" />\n    </application>#' $M
           sed -i 's#android:allowBackup="true"#android:allowBackup="false"#' $M
-          python3 native/pasang-manifest.py $M
-          sed -i "s/versionCode 1\b/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
+          # nomor versi harus lebih besar dari yang sudah dirilis supaya aplikasi menawarkan update
+          OLD=$(curl -sf "https://xhfyyvtbgdmawhibmyts.supabase.co/storage/v1/object/public/update/version.json?t=$(date +%s)" | jq -r '.versionCode // 0' || true)
+          VC=$(( ${OLD:-0} >= GITHUB_RUN_NUMBER ? ${OLD:-0} + 1 : GITHUB_RUN_NUMBER ))
+          echo "VERSION_CODE=$VC" >> "$GITHUB_ENV"
+          sed -i "s/versionCode 1\b/versionCode $VC/" android/app/build.gradle
+
+      - name: Pasang kode native (notifikasi, panggilan, simpan file)
+        run: |
+          test -d native || { echo "Folder native/ tidak ada di zip"; exit 1; }
+          A=android/app/src/main
+          cp native/*.java $A/java/app/obrol/chat/
+          cp -r native/res/. $A/res/
+          # ObrolMessagingService memakai kelas Firebase secara langsung
+          cat >> android/app/build.gradle <<'EOF'
+
+          dependencies {
+              implementation "com.google.firebase:firebase-messaging:25.0.1"
+          }
+          EOF
+          python3 - <<'EOF'
+          path = 'android/app/src/main/AndroidManifest.xml'
+          xml = open(path).read()
+          xml = xml.replace('<manifest ', '<manifest xmlns:tools="http://schemas.android.com/tools" ', 1)
+          parts = """
+                  <!-- ganti layanan FCM bawaan plugin dengan milik Obrol -->
+                  <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />
+                  <service android:name=".ObrolMessagingService" android:exported="false">
+                      <intent-filter>
+                          <action android:name="com.google.firebase.MESSAGING_EVENT" />
+                      </intent-filter>
+                  </service>
+                  <receiver android:name=".NotificationActionReceiver" android:exported="false" />
+                  <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone|camera" />
+                  <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />
+              </application>"""
+          xml = xml.replace('</application>', parts, 1)
+          perms = ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MICROPHONE', 'FOREGROUND_SERVICE_CAMERA', 'WAKE_LOCK', 'VIBRATE', 'REQUEST_INSTALL_PACKAGES']
+          extra = ''.join(f'    <uses-permission android:name="android.permission.{p}" />\n' for p in perms)
+          xml = xml.replace('</manifest>', extra + '</manifest>')
+          open(path, 'w').write(xml)
+          EOF
 
       - name: Build
         run: cd android && ./gradlew --no-daemon assembleRelease
@@ -88,17 +117,25 @@ jobs:
             echo "Hasil VirusTotal: https://www.virustotal.com/gui/file/$(cut -d' ' -f1 out/sha256.txt)" >> $GITHUB_STEP_SUMMARY
           fi
 
-      - name: Terbitkan update
+      - name: Rilis update ke aplikasi
+        env:
+          SB_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: |
-          [ -n "$SB_KEY" ] || { echo "Secret SUPABASE_SERVICE_KEY kosong, update tidak diterbitkan"; exit 0; }
-          URL=$(grep -oE "https://[a-z0-9]+\.supabase\.co" www/config.js | head -1)
-          put() {
-            curl -sSf -X POST "$URL/storage/v1/object/update/$1" -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY" \
-              -H "x-upsert: true" -H "Content-Type: $2" -H "cache-control: no-cache" --data-binary @"$3" >/dev/null
+          if [ -z "$SB_KEY" ]; then
+            echo "::warning::Secret SUPABASE_SECRET_KEY belum diisi, update otomatis TIDAK dirilis."
+            exit 0
+          fi
+          upload() {
+            curl -sS --fail-with-body -X POST "https://xhfyyvtbgdmawhibmyts.supabase.co/storage/v1/object/update/$2" \
+              -H "apikey: $SB_KEY" -H "Authorization: Bearer $SB_KEY" \
+              -H "x-upsert: true" -H "cache-control: max-age=60" -H "Content-Type: $3" \
+              --data-binary "@$1"
           }
-          echo "{\"versionCode\":$GITHUB_RUN_NUMBER}" > version.json
-          put obrol.apk application/vnd.android.package-archive out/obrol.apk
-          put version.json application/json version.json
+          upload out/obrol.apk obrol.apk application/vnd.android.package-archive
+          # version.json diunggah terakhir, setelah APK-nya pasti sudah ada
+          printf '{"versionCode":%s}' "$VERSION_CODE" > version.json
+          upload version.json version.json application/json
+          echo "Update versi $VERSION_CODE sudah dirilis." >> $GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v4
         with: { name: obrol-apk, path: out }
