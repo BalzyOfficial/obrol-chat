@@ -26,6 +26,7 @@ jobs:
           mkdir www && unzip -q *.zip -d www
           test -f www/index.html || { echo "index.html harus ada di bagian teratas zip"; exit 1; }
           mv www/native native
+          rm -rf www/db www/supabase
           rm -f www/*.sql www/*.md www/email-*.html
 
       - name: Pindai malware (ClamAV)
@@ -41,7 +42,7 @@ jobs:
           npm install @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @supabase/supabase-js@2.45.4 peerjs@1.5.4 @capacitor/app@8 @capacitor/push-notifications@8 @capacitor/filesystem@8 @capacitor/share@8
           mkdir www/vendor
           cp node_modules/@supabase/supabase-js/dist/umd/supabase.js node_modules/peerjs/dist/peerjs.min.js www/vendor/
-          sed -i -E 's#https://[^"]*supabase\.js#vendor/supabase.js#; s#https://[^"]*peerjs\.min\.js#vendor/peerjs.min.js#' www/index.html
+          sed -i -E 's#https://[^"]*supabase\.js#vendor/supabase.js#; s#https://[^"]*peerjs\.min\.js#vendor/peerjs.min.js#' www/index.html www/join.html
           echo '{"appId":"app.obrol.chat","appName":"Obrol","webDir":"www"}' > capacitor.config.json
           npx cap add android
           [ -f google-services.json ] || { echo "Upload google-services.json dari Firebase ke repo"; exit 1; }
@@ -61,6 +62,7 @@ jobs:
           sed -i 's#<manifest #<manifest xmlns:tools="http://schemas.android.com/tools" #' $M
           sed -i 's#</application>#    <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />\n        <service android:name=".ObrolMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>\n        <receiver android:name=".NotificationActionReceiver" android:exported="false" />\n    </application>#' $M
           sed -i 's#android:allowBackup="true"#android:allowBackup="false"#' $M
+          python3 native/pasang-manifest.py $M
           sed -i "s/versionCode 1\b/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
 
       - name: Build
