@@ -47,6 +47,7 @@ jobs:
           [ -f google-services.json ] || { echo "Upload google-services.json dari Firebase ke repo"; exit 1; }
           grep -q '"app.obrol.chat"' google-services.json || { echo "Package di Firebase harus app.obrol.chat"; exit 1; }
           cp google-services.json android/app/
+          echo "dependencies { implementation 'com.google.firebase:firebase-messaging:25.0.1' }" >> android/app/build.gradle
           cp native/*.java android/app/src/main/java/app/obrol/chat/
           cp -r native/res/. android/app/src/main/res/
           S=android/app/src/main/res/values/styles.xml
@@ -57,6 +58,8 @@ jobs:
             sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" $M
           done
           sed -i 's#</application>#    <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone|camera" />\n        <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />\n    </application>#' $M
+          sed -i 's#<manifest #<manifest xmlns:tools="http://schemas.android.com/tools" #' $M
+          sed -i 's#</application>#    <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />\n        <service android:name=".ObrolMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>\n        <receiver android:name=".NotificationActionReceiver" android:exported="false" />\n    </application>#' $M
           sed -i 's#android:allowBackup="true"#android:allowBackup="false"#' $M
           sed -i "s/versionCode 1\b/versionCode $GITHUB_RUN_NUMBER/" android/app/build.gradle
 
