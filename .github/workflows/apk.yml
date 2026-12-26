@@ -101,6 +101,8 @@ jobs:
           xml = xml.replace('</manifest>', extra + '</manifest>')
           open(path, 'w').write(xml)
           EOF
+          # ikon pilihan (activity-alias)
+          if [ -f native/pasang_ikon.py ]; then python3 native/pasang_ikon.py; fi
 
       - name: Build
         run: cd android && ./gradlew --no-daemon assembleRelease
