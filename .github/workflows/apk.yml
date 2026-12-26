@@ -28,6 +28,12 @@ jobs:
           # kode Android bukan bagian aplikasi web
           if [ -d www/native ]; then mv www/native native; fi
 
+      - name: Pasang kunci YouTube
+        env:
+          YT_KEY: ${{ secrets.YT_API_KEY }}
+        run: |
+          [ -z "$YT_KEY" ] || printf "\nwindow.YT_API_KEY = '%s';\n" "$YT_KEY" >> www/config.js
+
       - name: Pindai malware (ClamAV)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq clamav >/dev/null
