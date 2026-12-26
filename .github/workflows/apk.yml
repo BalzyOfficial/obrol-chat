@@ -86,9 +86,11 @@ jobs:
                   <receiver android:name=".NotificationActionReceiver" android:exported="false" />
                   <service android:name=".CallService" android:exported="false" android:foregroundServiceType="microphone|camera" />
                   <service android:name=".VoiceService" android:exported="false" android:foregroundServiceType="microphone" />
+                  <service android:name=".ScreenService" android:exported="false" android:foregroundServiceType="mediaProjection" />
               </application>"""
           xml = xml.replace('</application>', parts, 1)
-          perms = ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MICROPHONE', 'FOREGROUND_SERVICE_CAMERA', 'WAKE_LOCK', 'VIBRATE', 'REQUEST_INSTALL_PACKAGES']
+          perms = ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MICROPHONE', 'FOREGROUND_SERVICE_CAMERA', 'WAKE_LOCK', 'VIBRATE', 'REQUEST_INSTALL_PACKAGES',
+                   'FOREGROUND_SERVICE_MEDIA_PROJECTION', 'READ_CONTACTS']
           extra = ''.join(f'    <uses-permission android:name="android.permission.{p}" />\n' for p in perms)
           xml = xml.replace('</manifest>', extra + '</manifest>')
           open(path, 'w').write(xml)
