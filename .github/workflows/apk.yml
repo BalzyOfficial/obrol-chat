@@ -4,7 +4,7 @@ on:
     paths: ['*.zip', 'google-services.json', '.github/workflows/apk.yml']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write   # untuk menulis info versi ke README
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -143,7 +143,29 @@ jobs:
           # version.json diunggah terakhir, setelah APK-nya pasti sudah ada
           printf '{"versionCode":%s}' "$VERSION_CODE" > version.json
           upload version.json version.json application/json
+          echo "RELEASED=1" >> "$GITHUB_ENV"
           echo "Update versi $VERSION_CODE sudah dirilis." >> $GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v4
         with: { name: obrol-apk, path: out }
+
+      # hanya jalan kalau semua step di atas sukses
+      - name: Catat versi di README
+        run: |
+          git pull -q --rebase --autostash
+          grep -q '<!--VERSI-->' README.md || { echo "::warning::Penanda VERSI tidak ada di README.md"; exit 0; }
+          python3 - <<'EOF'
+          import os, re, datetime
+          wib = datetime.timezone(datetime.timedelta(hours=7))
+          waktu = datetime.datetime.now(wib).strftime('%d-%m-%Y %H:%M WIB')
+          status = 'Sudah dirilis ke pengguna' if os.environ.get('RELEASED') else 'Belum dirilis'
+          blok = (f"<!--VERSI-->\n- **Versi:** {os.environ['VERSION_CODE']}\n- **Build:** {waktu}\n"
+                  f"- **Status:** {status}\n<!--/VERSI-->")
+          teks = open('README.md', encoding='utf-8').read()
+          teks = re.sub(r'<!--VERSI-->.*?<!--/VERSI-->', lambda m: blok, teks, flags=re.S)
+          open('README.md', 'w', encoding='utf-8').write(teks)
+          EOF
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md
+          git diff --cached --quiet || { git commit -qm "Info versi $VERSION_CODE" && git push -q; }
