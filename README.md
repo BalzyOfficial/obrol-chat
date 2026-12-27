@@ -27,7 +27,7 @@ Aplikasi chat untuk Android dan web (`app.obrol.chat`), memakai Supabase dan dib
 
 ## Developer
 
-Dikembangkan oleh **balltol**.
+Dikembangkan oleh **BalzyOfficial**.
 
 ## Fitur
 
