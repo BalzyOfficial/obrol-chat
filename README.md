@@ -20,8 +20,8 @@ Aplikasi chat untuk Android dan web (`app.obrol.chat`), memakai Supabase dan dib
 ## Versi terbaru
 
 <!--VERSI-->
-- **Versi:** 66
-- **Build:** 27-12-2026 19:11 WIB
+- **Versi:** 68
+- **Build:** 28-12-2026 09:46 WIB
 - **Status:** Sudah dirilis ke pengguna
 <!--/VERSI-->
 
